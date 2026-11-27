@@ -1,0 +1,162 @@
+// Smooth orbit and free-glide camera state and pinhole Lens output.
+use "geometry.entpkg";
+use "controls.entpkg";
+
+struct OrbitCamera {
+    target: Vec3;
+    yaw: Float;
+    pitch: Float;
+    distance: Float;
+    goal_target: Vec3;
+    goal_yaw: Float;
+    goal_pitch: Float;
+    goal_distance: Float;
+    focal: Float;
+    prev_pointer: Vec2;
+    preset: Int;
+    auto_drift: Int;
+    last_t: Float;
+}
+
+struct CameraPreset {
+    target: Vec3;
+    yaw: Float;
+    pitch: Float;
+    distance: Float;
+    focal: Float;
+}
+
+kernel orbit_camera.start@1 {
+    requires { field.write; }
+    param target: Vec3 = vec3(0.0, 0.55, 0.0);
+    param yaw: Float = 0.0;
+    param pitch: Float = 0.12;
+    param distance: Float = 3.2;
+    param focal: Float = 1.35;
+    param auto_drift: Int = 0;
+    output result: Rows<OrbitCamera>;
+
+    compute {
+        return OrbitCamera {
+            target: target,
+            yaw: yaw,
+            pitch: pitch,
+            distance: distance,
+            goal_target: target,
+            goal_yaw: yaw,
+            goal_pitch: pitch,
+            goal_distance: distance,
+            focal: focal,
+            prev_pointer: vec2(-1.0, -1.0),
+            preset: 0,
+            auto_drift: auto_drift,
+            last_t: 0.0
+        };
+    }
+}
+
+kernel orbit_camera.step@1 {
+    requires { field.read; field.write; input.read; time.read; }
+    input previous: Rows<OrbitCamera>;
+    input controls: Rows<ActionControls>;
+    input pointer_in: Rows<PointerControls>;
+    input presets: Rows<CameraPreset>;
+    param walk_speed: Float = 2.4;
+    param min_distance: Float = 0.32;
+    param max_distance: Float = 32.0;
+    param min_pitch: Float = -0.18;
+    param max_pitch: Float = 1.28;
+    output result: Rows<OrbitCamera>;
+
+    compute {
+        let s = at(previous, 0);
+        let c = at(controls, 0);
+        let p = at(pointer_in, 0);
+        let now = time();
+        let dt = clamp(if now > s.last_t { now - s.last_t } else { 1.0 / 60.0 }, 0.001, 0.1);
+        let win = max(window(), vec2(1.0, 1.0));
+
+        // Number keys 1..8 (ASCII 49..56) jump smoothly to authored presets.
+        let n_presets = count(presets);
+        let picked = loop 8 with found = -1 {
+            let k = index();
+            if found < 0 && k < n_presets && key(49 + k) { k } else { found }
+        };
+
+        let dragging_orbit = pointer_held(p, 0) && !pointer_pressed(p, 0) && s.prev_pointer.x >= 0.0;
+        let dragging_pan = ((pointer_held(p, 1) && !pointer_pressed(p, 1))
+            || (pointer_held(p, 2) && !pointer_pressed(p, 2))) && s.prev_pointer.x >= 0.0;
+        let delta_px = if s.prev_pointer.x >= 0.0 { p.at - s.prev_pointer } else { vec2(0.0, 0.0) };
+
+        let mut_auto = if action_pressed(c, 2) {
+            1 - s.auto_drift
+        } else if picked >= 0 || dragging_orbit || dragging_pan {
+            0
+        } else {
+            s.auto_drift
+        };
+
+        let base_goal_target = if picked >= 0 { at(presets, picked).target } else { s.goal_target };
+        let base_goal_yaw = if picked >= 0 { at(presets, picked).yaw } else { s.goal_yaw };
+        let base_goal_pitch = if picked >= 0 { at(presets, picked).pitch } else { s.goal_pitch };
+        let base_goal_dist = if picked >= 0 { at(presets, picked).distance } else { s.goal_distance };
+        let next_focal = if picked >= 0 { at(presets, picked).focal } else { s.focal };
+
+        let drag_yaw = if dragging_orbit { -delta_px.x / win.y * 2.8 } else { 0.0 };
+        let drag_pitch = if dragging_orbit { delta_px.y / win.y * 2.2 } else { 0.0 };
+        let pad_yaw = -c.look.x * 1.9 * dt;
+        let pad_pitch = -c.look.y * 1.4 * dt;
+
+        // Horizontal camera basis for WASD / stick gliding and right-drag pan.
+        let forward_xz = vec3(-sin(s.yaw), 0.0, -cos(s.yaw));
+        let right_xz = vec3(cos(s.yaw), 0.0, -sin(s.yaw));
+        let cam_l = lens_orbiting(s.target, s.yaw, s.pitch, s.distance, s.focal);
+        let pan_delta = if dragging_pan {
+            (-cam_l.right * delta_px.x + cam_l.up * delta_px.y) * (s.distance / max(win.y * s.focal, 1.0))
+        } else {
+            vec3(0.0, 0.0, 0.0)
+        };
+
+        let speed_mul = if action_held(c, 0) { 2.6 } else { 1.0 };
+        let lift = (if key(69) { 1.0 } else { 0.0 }) - (if key(81) { 1.0 } else { 0.0 });
+        let glide = (right_xz * c.move.x + forward_xz * c.move.y + vec3(0.0, lift * 0.65, 0.0))
+            * (walk_speed * speed_mul * dt * clamp(s.distance * 0.45, 0.35, 3.2));
+
+        let wheel_zoom = p.wheel.y * 0.11 + c.zoom * 1.6 * dt;
+        let zoomed_dist = clamp(base_goal_dist * exp(-wheel_zoom), min_distance, max_distance);
+        let drift_yaw = if mut_auto != 0 && length(c.move) < 0.01 { sin(now * 0.22) * 0.09 * dt + 0.055 * dt } else { 0.0 };
+
+        let g_yaw = base_goal_yaw + drag_yaw + pad_yaw + drift_yaw;
+        let g_pitch = clamp(base_goal_pitch + drag_pitch + pad_pitch, min_pitch, max_pitch);
+        let g_target = base_goal_target + glide + pan_delta;
+        let g_target_clamped = vec3(g_target.x, max(g_target.y, 0.08), g_target.z);
+
+        let blend = 1.0 - exp(-dt * 11.5);
+        return OrbitCamera {
+            target: mix(s.target, g_target_clamped, blend),
+            yaw: mix(s.yaw, g_yaw, blend),
+            pitch: mix(s.pitch, g_pitch, blend),
+            distance: mix(s.distance, zoomed_dist, blend),
+            goal_target: g_target_clamped,
+            goal_yaw: g_yaw,
+            goal_pitch: g_pitch,
+            goal_distance: zoomed_dist,
+            focal: mix(s.focal, next_focal, blend),
+            prev_pointer: p.at,
+            preset: if picked >= 0 { picked } else { s.preset },
+            auto_drift: mut_auto,
+            last_t: now
+        };
+    }
+}
+
+kernel orbit_camera.lens@1 {
+    requires { field.read; field.write; }
+    input camera: Rows<OrbitCamera>;
+    output result: Rows<Lens>;
+
+    compute {
+        let c = at(camera, 0);
+        return lens_orbiting(c.target, c.yaw, c.pitch, c.distance, c.focal);
+    }
+}

@@ -1,0 +1,16 @@
+//! Standalone deterministic test scene for `orbit_camera.entpkg`.
+use "geometry.entpkg";
+use "controls.entpkg";
+use "orbit_camera.entpkg";
+
+input actions: Rows<ActionBinding> = "actions.csv";
+input presets: Rows<CameraPreset> = "presets.csv";
+
+node cam: graph "../graphs/orbit.esn" {
+    actions <- actions;
+    presets <- presets;
+    auto_drift = 0;
+}
+
+output lens <- cam.lens;
+output state <- cam.state;

@@ -1,0 +1,22 @@
+# Deterministic verification for `orbit_camera.entpkg` (preset jump + drift toggle)
+scene orbit.esn
+window 320 180
+
+frame 0.00
+expect cam.state[0].distance > 3.0
+expect cam.state[0].auto_drift = 0
+
+# Press key '2' (ASCII 50) to jump smoothly to preset index 1 (distance 8.0)
+key 50 down
+frame 0.05
+key 50 up
+frame 0.10 to 0.60 every 0.10
+expect cam.state[0].preset = 1
+expect cam.state[0].distance > 6.5
+
+# Press key 'C' (ASCII 67, action 2) to toggle auto_drift on
+key 67 down
+frame 0.65
+key 67 up
+frame 0.70
+expect cam.state[0].auto_drift = 1

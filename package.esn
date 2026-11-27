@@ -1,0 +1,7 @@
+//! Smooth orbit and free-glide camera with preset viewpoints, driven by
+//! `controls.entpkg` (pointer drag, wheel, keyboard WASD/QE, and gamepad).
+package orbit_camera@1 { language = 1; ir = 1; }
+
+use "geometry.entpkg";
+use "controls.entpkg";
+use "kernels/";

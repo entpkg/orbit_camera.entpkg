@@ -1,0 +1,3 @@
+target.x,target.y,target.z,yaw,pitch,distance,focal
+0.0,0.55,0.0,0.0,0.12,3.2,1.35
+2.0,1.20,-1.5,1.2,0.35,8.0,1.50

@@ -1,0 +1,55 @@
+//! Orbit and free-glide camera preset: takes `actions` bindings and
+//! `presets` viewpoints and outputs the smooth `Lens` and `OrbitCamera` state.
+use "../kernels/";
+use "controls.entpkg";
+use "geometry.entpkg";
+
+input actions: Rows<ActionBinding>;
+input presets: Rows<CameraPreset>;
+param target: Vec3 = vec3(0.0, 0.55, 0.0);
+param yaw: Float = 0.0;
+param pitch: Float = 0.12;
+param distance: Float = 3.2;
+param focal: Float = 1.35;
+param auto_drift: Int = 1;
+param walk_speed: Float = 2.4;
+
+node act0: controls.start@1 { domain = 1; }
+node act: controls.read@1 {
+    previous <~ act.result from act0.result;
+    actions <- actions;
+    domain = 1;
+}
+
+node ptr0: controls.pointer_start@1 { domain = 1; }
+node ptr: controls.pointer@1 {
+    previous <~ ptr.result from ptr0.result;
+    domain = 1;
+}
+
+node cam0: orbit_camera.start@1 {
+    target = target;
+    yaw = yaw;
+    pitch = pitch;
+    distance = distance;
+    focal = focal;
+    auto_drift = auto_drift;
+    domain = 1;
+}
+node cam: orbit_camera.step@1 {
+    previous <~ cam.result from cam0.result;
+    controls <- act.result;
+    pointer_in <- ptr.result;
+    presets <- presets;
+    walk_speed = walk_speed;
+    domain = 1;
+}
+node lens: orbit_camera.lens@1 {
+    camera <- cam.result;
+    domain = 1;
+}
+
+output lens <- lens.result;
+output state <- cam.result;
+output pointer_state <- ptr.result;
+output controls_state <- act.result;
